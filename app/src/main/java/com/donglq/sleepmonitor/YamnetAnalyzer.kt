@@ -21,6 +21,10 @@ object YamnetAnalyzer {
     fun analyze(context: Context, wavFile: File): Suggestion {
         val samples = readPcmWav(wavFile)
         require(samples.isNotEmpty()) { "Clip không có dữ liệu âm thanh" }
+        val learnedMatch = matchAlarmFingerprint(context, samples)
+        if (learnedMatch != null && learnedMatch >= 0.985f) {
+            return Suggestion("Chuông báo thức (mẫu cá nhân)", learnedMatch)
+        }
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath("yamnet.tflite")
             .build()
@@ -67,7 +71,8 @@ object YamnetAnalyzer {
                         "snoring" in normalized || "snore" in normalized -> "Ngáy"
                         "cough" in normalized -> "Ho"
                         "speech" in normalized || "conversation" in normalized -> "Tiếng nói (cần xác nhận nói mơ)"
-                        "alarm" in normalized || "siren" in normalized -> "Chuông / âm báo"
+                        "alarm" in normalized || "siren" in normalized -> "Chuông báo thức"
+                        "music" in normalized -> "Nhạc"
                         else -> null
                     }
                     if (title == null) null else title to score
@@ -85,6 +90,59 @@ object YamnetAnalyzer {
         } finally {
             classifier.close()
         }
+    }
+
+    fun learnAlarm(context: Context, wavFile: File): Boolean {
+        return try {
+            val samples = readPcmWav(wavFile)
+            val signature = alarmFingerprint(samples)
+            if (signature.isEmpty()) return false
+            context.getSharedPreferences(SleepMonitorService.PREFS, Context.MODE_PRIVATE)
+                .edit().putString("learned_alarm_fingerprint", signature.joinToString(",")).apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun matchAlarmFingerprint(context: Context, samples: FloatArray): Float? {
+        val saved = context.getSharedPreferences(SleepMonitorService.PREFS, Context.MODE_PRIVATE)
+            .getString("learned_alarm_fingerprint", null) ?: return null
+        val reference = saved.split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray()
+        val candidate = alarmFingerprint(samples)
+        if (reference.size != candidate.size || reference.isEmpty()) return null
+        var dot = 0.0
+        var aa = 0.0
+        var bb = 0.0
+        for (i in reference.indices) {
+            dot += reference[i] * candidate[i]
+            aa += reference[i] * reference[i]
+            bb += candidate[i] * candidate[i]
+        }
+        if (aa <= 0.0 || bb <= 0.0) return null
+        return (dot / kotlin.math.sqrt(aa * bb)).toFloat().coerceIn(0f, 1f)
+    }
+
+    // Relative RMS envelope fingerprint: lightweight local matching, not a trained classifier.
+    private fun alarmFingerprint(samples: FloatArray): FloatArray {
+        if (samples.size < 1600) return FloatArray(0)
+        val bins = 48
+        val output = FloatArray(bins)
+        for (bin in 0 until bins) {
+            val start = bin * samples.size / bins
+            val end = ((bin + 1) * samples.size / bins).coerceAtLeast(start + 1)
+            var sum = 0.0
+            for (i in start until end) {
+                val value = samples[i].toDouble()
+                sum += value * value
+            }
+            output[bin] = kotlin.math.sqrt(sum / (end - start)).toFloat()
+        }
+        val mean = output.average().toFloat().coerceAtLeast(1e-6f)
+        for (i in output.indices) output[i] = (output[i] / mean).coerceIn(0f, 4f)
+        val norm = kotlin.math.sqrt(output.sumOf { (it * it).toDouble() }).toFloat().coerceAtLeast(1e-6f)
+        for (i in output.indices) output[i] /= norm
+        return output
     }
 
     private fun readPcmWav(file: File): FloatArray {
