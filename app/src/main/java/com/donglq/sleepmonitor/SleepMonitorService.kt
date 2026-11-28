@@ -250,6 +250,10 @@ class SleepMonitorService : Service() {
             val dayFolder = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
             val folder = File(File(filesDir, "events"), dayFolder).apply { mkdirs() }
             val file = File(folder, "event_${timestamp}.wav")
+            val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean("app_music_playing", false)) {
+                prefs.edit().putBoolean("event_music_context_${timestamp}", true).apply()
+            }
             FileOutputStream(file).use { out ->
                 val dataLength = pcm.size
                 val header = ByteArray(44)
