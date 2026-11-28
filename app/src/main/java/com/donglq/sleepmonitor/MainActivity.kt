@@ -206,6 +206,7 @@ private fun PlayerMonitorScreen(onReport: () -> Unit) {
         playerState.value = null
         playing = false
         preparing = false
+        prefs.edit().putBoolean("app_music_playing", false).apply()
     }
 
     fun startMonitoring() {
@@ -272,6 +273,7 @@ private fun PlayerMonitorScreen(onReport: () -> Unit) {
                                         it.start()
                                         preparing = false
                                         playing = true
+                                        prefs.edit().putBoolean("app_music_playing", true).apply()
                                         message = "Đang phát nhạc · Tự dừng sau ${minutes.toInt()} phút."
                                         if (autoStart && !prefs.getBoolean("monitor_running", false)) {
                                             val delayed = Intent(context, SleepMonitorService::class.java)
@@ -312,9 +314,9 @@ private fun PlayerMonitorScreen(onReport: () -> Unit) {
                     OutlinedButton(onClick = {
                         val player = playerState.value
                         if (player != null && playing) {
-                            try { player.pause(); playing = false; message = "Đã tạm dừng nhạc." } catch (_: Exception) { }
+                            try { player.pause(); playing = false; prefs.edit().putBoolean("app_music_playing", false).apply(); message = "Đã tạm dừng nhạc." } catch (_: Exception) { }
                         } else if (player != null && !preparing) {
-                            try { player.start(); playing = true; message = "Đang phát nhạc." } catch (_: Exception) { }
+                            try { player.start(); playing = true; prefs.edit().putBoolean("app_music_playing", true).apply(); message = "Đang phát nhạc." } catch (_: Exception) { }
                         }
                     }, enabled = playerState.value != null && !preparing) { Text(if (playing) "Tạm dừng" else "Tiếp tục") }
                 }
@@ -539,7 +541,8 @@ private fun ReportScreen(onBack: () -> Unit) {
                 Text("Tổng quan sự kiện", style = MaterialTheme.typography.titleMedium)
                 Text("Toàn bộ lịch sử: ${nightTimestamps.size} sự kiện · Còn ${nightTimestamps.count { fileByTimestamp.containsKey(it) }} clip.")
                 Text("Ngáy: ${nightTimestamps.count { statuses[it] == "snore" }} · Nói mơ: ${nightTimestamps.count { statuses[it] == "talking" }} · Ho: ${nightTimestamps.count { statuses[it] == "cough" }}")
-                Text("Cần phân loại: ${nightTimestamps.count { statuses[it] == null || statuses[it] == "pending" }}")
+                Text("Nhạc: ${nightTimestamps.count { statuses[it] == "music" }} · Chuông báo thức: ${nightTimestamps.count { statuses[it] == "alarm" }}")
+                Text("Âm thanh khác: ${nightTimestamps.count { statuses[it] == "other" }} · Chưa phân loại: ${nightTimestamps.count { statuses[it] == null || statuses[it] == "pending" }}")
                 Text("Các kết luận được lưu riêng, không mất khi xóa clip.", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -595,6 +598,9 @@ private fun ReportScreen(onBack: () -> Unit) {
                             "snore" -> "Ngáy"
                             "talking" -> "Nói mơ"
                             "cough" -> "Ho"
+                            "music" -> "Nhạc"
+                            "alarm" -> "Chuông báo thức"
+                            "other" -> "Âm thanh khác"
                             else -> "Cần phân loại"
                         }
                         "${timestamp},${dayKeyFormatter.format(Date(timestamp))},${timeFormatter.format(Date(timestamp))},${status},${csvEscape(label)},${csvEscape(customDescriptions[timestamp] ?: "")},${if (fileByTimestamp.containsKey(timestamp)) "Có" else "Không"}\n"
@@ -705,6 +711,9 @@ private fun ReportScreen(onBack: () -> Unit) {
                                     "snore" -> "Đã xác nhận: Ngáy"
                                     "talking" -> "Đã xác nhận: Nói mơ"
                                     "cough" -> "Đã xác nhận: Ho"
+                                    "music" -> "Đã xác nhận: Nhạc"
+                                    "alarm" -> "Đã xác nhận: Chuông báo thức"
+                                    "other" -> "Đã xác nhận: Âm thanh khác"
                                     else -> "Cần phân loại"
                                 }, style = MaterialTheme.typography.bodySmall)
                                 if (file != null) {
@@ -768,6 +777,11 @@ private fun ReportScreen(onBack: () -> Unit) {
                                 } else {
                                     Text("Đã xóa clip", style = MaterialTheme.typography.labelSmall)
                                 }
+                                if (prefs.getBoolean("event_music_context_$timestamp", false)) {
+                                    Text("Được ghi nhận khi Sleep Monitor đang phát nhạc · AI sẽ giúp phân biệt nhạc với âm thanh chồng lên.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary)
+                                }
                                 aiSuggestions[timestamp]?.let { suggestion ->
                                     Text("AI gợi ý (chưa xác nhận): " + suggestion,
                                         style = MaterialTheme.typography.bodySmall,
@@ -787,11 +801,40 @@ private fun ReportScreen(onBack: () -> Unit) {
                                         Text("Ho")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = status == "music", onCheckedChange = { if (it) setStatus(timestamp, "music") else if (status == "music") setStatus(timestamp, "pending") })
+                                        Text("Nhạc")
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = status == "alarm", onCheckedChange = { if (it) setStatus(timestamp, "alarm") else if (status == "alarm") setStatus(timestamp, "pending") })
+                                        Text("Chuông báo thức")
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = status == "other", onCheckedChange = { if (it) setStatus(timestamp, "other") else if (status == "other") setStatus(timestamp, "pending") })
+                                        Text("Âm thanh khác")
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Checkbox(checked = status == "pending", onCheckedChange = { if (it) setStatus(timestamp, "pending") })
                                         Text("Cần phân loại")
                                     }
                                 }
-                                if (status == "pending" || !customDescriptions[timestamp].isNullOrBlank()) {
+                                if (status == "alarm" && file != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                val learned = withContext(Dispatchers.IO) {
+                                                    YamnetAnalyzer.learnAlarm(context, file)
+                                                }
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    if (learned) "Đã lưu mẫu chuông báo thức trên điện thoại." else "Chưa lưu được mẫu âm thanh.",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Học mẫu chuông này cho lần sau") }
+                                }
+                                if (status == "pending" || status == "other" || !customDescriptions[timestamp].isNullOrBlank()) {
                                     OutlinedTextField(
                                         value = customDescriptions[timestamp] ?: "",
                                         onValueChange = { value ->
@@ -810,7 +853,7 @@ private fun ReportScreen(onBack: () -> Unit) {
                 }
             }
         }
-        Text("AI dùng YAMNet để gợi ý loại âm thanh ngay trên điện thoại. Với gợi ý Ngáy hoặc Ho, nút AI sẽ chuyển thành Xác nhận AI; bấm để lưu và tick checkbox. Tiếng nói chỉ là gợi ý, không tự kết luận là nói mơ. Bạn vẫn có thể tự chọn checkbox nếu AI nhận định sai. Phần trăm là độ tin cậy của mô hình, không phải kết luận chắc chắn.",
+        Text("AI dùng YAMNet để gợi ý loại âm thanh ngay trên điện thoại. Sự kiện phát sinh trong lúc app mở nhạc được đánh dấu riêng; app không tắt microphone để tránh bỏ lỡ tiếng ngáy chồng lên nhạc. Khi xác nhận Chuông báo thức, bạn có thể lưu mẫu âm thanh để máy so khớp các lần sau. Mọi gợi ý AI đều cần bạn xác nhận; phần trăm không phải kết luận chắc chắn.",
             style = MaterialTheme.typography.bodySmall)
     }
 
@@ -856,6 +899,9 @@ private fun aiSuggestionStatus(display: String): String? {
         title == "ngáy" -> "snore"
         title == "ho" -> "cough"
         title.startsWith("tiếng nói") -> "talking"
+        title == "nhạc" || title.startsWith("music") -> "music"
+        title.contains("chuông báo thức") || title.startsWith("alarm") -> "alarm"
+        title.startsWith("âm thanh khác") -> "other"
         else -> null
     }
 }
