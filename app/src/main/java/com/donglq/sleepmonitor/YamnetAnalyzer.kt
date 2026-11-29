@@ -78,14 +78,26 @@ object YamnetAnalyzer {
                     if (title == null) null else title to score
                 }
                 val best = candidates.maxByOrNull { it.second }
-                if (best == null || best.second < 0.12f) {
-                    val fallback = ranked.firstOrNull()
-                    return Suggestion(
-                        if (fallback == null) "Chưa rõ" else "Âm thanh khác: ${fallback.first}",
-                        fallback?.second ?: 0f
-                    )
+                // Keep a recognized class (especially Music) even when confidence is low.
+                // Low confidence should be shown to the user, not silently reclassified as Other.
+                if (best != null) {
+                    return Suggestion(best.first, best.second.coerceIn(0f, 1f))
                 }
-                return Suggestion(best.first, best.second.coerceIn(0f, 1f))
+                val fallback = ranked.firstOrNull()
+                val fallbackName = fallback?.first.orEmpty()
+                val fallbackNormalized = fallbackName.lowercase()
+                val knownFallback = when {
+                    "music" in fallbackNormalized || "musical" in fallbackNormalized -> "Nhạc"
+                    "snoring" in fallbackNormalized || "snore" in fallbackNormalized -> "Ngáy"
+                    "cough" in fallbackNormalized -> "Ho"
+                    "speech" in fallbackNormalized || "conversation" in fallbackNormalized -> "Tiếng nói (cần xác nhận nói mơ)"
+                    "alarm" in fallbackNormalized || "siren" in fallbackNormalized -> "Chuông báo thức"
+                    else -> null
+                }
+                return Suggestion(
+                    knownFallback ?: if (fallback == null) "Chưa rõ" else "Âm thanh khác: $fallbackName",
+                    fallback?.second ?: 0f
+                )
             }
         } finally {
             classifier.close()
