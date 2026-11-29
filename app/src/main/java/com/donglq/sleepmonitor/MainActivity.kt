@@ -522,11 +522,16 @@ private fun ReportScreen(onBack: () -> Unit) {
     fun setStatus(timestamp: Long, status: String) {
         statuses[timestamp] = status
         aiConfirmedStatuses.remove(timestamp)
-        prefs.edit()
+        val suggested = aiSuggestions[timestamp]?.let { aiSuggestionStatus(it) }
+        val editor = prefs.edit()
             .putString("event_status_$timestamp", status)
             .remove("event_ai_confirmed_$timestamp")
             .putStringSet("event_timestamps", (prefs.getStringSet("event_timestamps", emptySet())?.toMutableSet() ?: mutableSetOf()).apply { add(timestamp.toString()) })
-            .apply()
+        if (suggested != null && suggested != status) {
+            // Keep human corrections as labeled feedback for later evaluation/retraining; YAMNet itself is not retrained on-device.
+            editor.putString("event_ai_feedback_$timestamp", "$suggested->$status")
+        }
+        editor.apply()
     }
 
     Column(
@@ -863,7 +868,7 @@ private fun ReportScreen(onBack: () -> Unit) {
                 }
             }
         }
-        Text("AI dùng YAMNet để gợi ý loại âm thanh ngay trên điện thoại. Sự kiện phát sinh trong lúc app mở nhạc được đánh dấu riêng; app không tắt microphone để tránh bỏ lỡ tiếng ngáy chồng lên nhạc. Khi xác nhận Chuông báo thức, bạn có thể lưu mẫu âm thanh để máy so khớp các lần sau. Mọi gợi ý AI đều cần bạn xác nhận; phần trăm không phải kết luận chắc chắn.",
+        Text("AI phân loại theo nhóm thống nhất: Ngáy, Nói mơ (cần người xác nhận), Ho, Nhạc, Chuông báo thức và Âm thanh khác. Nhãn Music/Nhạc luôn thuộc nhóm Nhạc, không gom vào Âm thanh khác. Khi bạn sửa nhãn AI, app lưu phản hồi cùng clip để đánh giá và làm dữ liệu huấn luyện về sau; thao tác này chưa tự huấn luyện lại mô hình YAMNet. Mọi gợi ý AI đều cần bạn xác nhận; phần trăm không phải kết luận chắc chắn.",
             style = MaterialTheme.typography.bodySmall)
     }
 
@@ -905,13 +910,16 @@ private fun sleepWindowAnchor(timestamp: Long): Long? {
 
 private fun aiSuggestionStatus(display: String): String? {
     val title = display.substringBefore(" · ").trim().lowercase()
+    // Older builds sometimes wrapped a known YAMNet label in "Âm thanh khác: ...".
+    val detail = title.substringAfter("âm thanh khác:", "").trim()
+    val normalized = if (detail.isNotBlank()) detail else title
     return when {
-        title == "ngáy" -> "snore"
-        title == "ho" -> "cough"
-        title.startsWith("tiếng nói") -> "talking"
-        title == "nhạc" || title.startsWith("music") -> "music"
-        title.contains("chuông báo thức") || title.startsWith("alarm") -> "alarm"
-        title.startsWith("âm thanh khác") -> "other"
+        normalized == "ngáy" || "snoring" in normalized || "snore" in normalized -> "snore"
+        normalized == "ho" || "cough" in normalized -> "cough"
+        normalized.startsWith("tiếng nói") || "speech" in normalized || "conversation" in normalized -> "talking"
+        normalized == "nhạc" || "music" in normalized || "musical" in normalized -> "music"
+        normalized.contains("chuông báo thức") || "alarm" in normalized || "siren" in normalized -> "alarm"
+        normalized.startsWith("âm thanh khác") || normalized.startsWith("other:") -> "other"
         else -> null
     }
 }
