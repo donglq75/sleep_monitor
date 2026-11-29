@@ -452,7 +452,8 @@ private fun ReportScreen(onBack: () -> Unit) {
             prefs.getStringSet("event_timestamps", emptySet())?.forEach { value ->
                 value.toLongOrNull()?.let { timestamp ->
                     val savedStatus = prefs.getString("event_status_$timestamp", "pending") ?: "pending"
-                    put(timestamp, if (savedStatus == "not_snore") "pending" else savedStatus)
+                    val validStatuses = setOf("snore", "talking", "cough", "music", "alarm", "other", "pending")
+                    put(timestamp, if (savedStatus in validStatuses) savedStatus else "pending")
                 }
             }
         }
@@ -539,10 +540,19 @@ private fun ReportScreen(onBack: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Tổng quan sự kiện", style = MaterialTheme.typography.titleMedium)
+                val currentNightEvents = grouped[currentNightKey].orEmpty()
+                val knownStatuses = setOf("snore", "talking", "cough", "music", "alarm", "other", "pending")
+                fun countStatus(events: List<Long>, status: String) = events.count { statuses[it] == status }
+                fun countUnclassified(events: List<Long>) = events.count { statuses[it] !in knownStatuses }
+                Text("Đêm gần nhất: ${currentNightEvents.size} sự kiện · Còn ${currentNightEvents.count { fileByTimestamp.containsKey(it) }} clip.")
+                Text("Ngáy: ${countStatus(currentNightEvents, "snore")} · Nói mơ: ${countStatus(currentNightEvents, "talking")} · Ho: ${countStatus(currentNightEvents, "cough")}")
+                Text("Nhạc: ${countStatus(currentNightEvents, "music")} · Chuông báo thức: ${countStatus(currentNightEvents, "alarm")}")
+                Text("Âm thanh khác: ${countStatus(currentNightEvents, "other")} · Chưa phân loại: ${countUnclassified(currentNightEvents)}")
+                androidx.compose.material3.HorizontalDivider()
                 Text("Toàn bộ lịch sử: ${nightTimestamps.size} sự kiện · Còn ${nightTimestamps.count { fileByTimestamp.containsKey(it) }} clip.")
-                Text("Ngáy: ${nightTimestamps.count { statuses[it] == "snore" }} · Nói mơ: ${nightTimestamps.count { statuses[it] == "talking" }} · Ho: ${nightTimestamps.count { statuses[it] == "cough" }}")
-                Text("Nhạc: ${nightTimestamps.count { statuses[it] == "music" }} · Chuông báo thức: ${nightTimestamps.count { statuses[it] == "alarm" }}")
-                Text("Âm thanh khác: ${nightTimestamps.count { statuses[it] == "other" }} · Chưa phân loại: ${nightTimestamps.count { statuses[it] == null || statuses[it] == "pending" }}")
+                Text("Ngáy: ${countStatus(nightTimestamps, "snore")} · Nói mơ: ${countStatus(nightTimestamps, "talking")} · Ho: ${countStatus(nightTimestamps, "cough")}")
+                Text("Nhạc: ${countStatus(nightTimestamps, "music")} · Chuông báo thức: ${countStatus(nightTimestamps, "alarm")}")
+                Text("Âm thanh khác: ${countStatus(nightTimestamps, "other")} · Chưa phân loại: ${countUnclassified(nightTimestamps)}")
                 Text("Các kết luận được lưu riêng, không mất khi xóa clip.", style = MaterialTheme.typography.bodySmall)
             }
         }
