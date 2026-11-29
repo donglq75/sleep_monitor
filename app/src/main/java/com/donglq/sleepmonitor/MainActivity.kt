@@ -552,12 +552,12 @@ private fun ReportScreen(onBack: () -> Unit) {
                 Text("Đêm gần nhất: ${currentNightEvents.size} sự kiện · Còn ${currentNightEvents.count { fileByTimestamp.containsKey(it) }} clip.")
                 Text("Ngáy: ${countStatus(currentNightEvents, "snore")} · Nói mơ: ${countStatus(currentNightEvents, "talking")} · Ho: ${countStatus(currentNightEvents, "cough")}")
                 Text("Nhạc: ${countStatus(currentNightEvents, "music")} · Chuông báo thức: ${countStatus(currentNightEvents, "alarm")}")
-                Text("Âm thanh khác: ${countStatus(currentNightEvents, "other")} · Chưa phân loại: ${countUnclassified(currentNightEvents)}")
+                Text("Khác / chưa phân loại: ${countStatus(currentNightEvents, "other") + countStatus(currentNightEvents, "pending") + countUnclassified(currentNightEvents)}")
                 androidx.compose.material3.HorizontalDivider()
                 Text("Toàn bộ lịch sử: ${nightTimestamps.size} sự kiện · Còn ${nightTimestamps.count { fileByTimestamp.containsKey(it) }} clip.")
                 Text("Ngáy: ${countStatus(nightTimestamps, "snore")} · Nói mơ: ${countStatus(nightTimestamps, "talking")} · Ho: ${countStatus(nightTimestamps, "cough")}")
                 Text("Nhạc: ${countStatus(nightTimestamps, "music")} · Chuông báo thức: ${countStatus(nightTimestamps, "alarm")}")
-                Text("Âm thanh khác: ${countStatus(nightTimestamps, "other")} · Chưa phân loại: ${countUnclassified(nightTimestamps)}")
+                Text("Khác / chưa phân loại: ${countStatus(nightTimestamps, "other") + countStatus(nightTimestamps, "pending") + countUnclassified(nightTimestamps)}")
                 Text("Các kết luận được lưu riêng, không mất khi xóa clip.", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -606,7 +606,7 @@ private fun ReportScreen(onBack: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = {
-                    val header = "Thoi_gian,Ngay,Gio,Trang_thai,Ten_trang_thai,Am_thanh_khac,Con_clip\n"
+                    val header = "Thoi_gian,Ngay,Gio,Trang_thai,Ten_trang_thai,Ghi_chu_nguoi_dung,Con_clip\n"
                     val rows = nightTimestamps.sorted().joinToString("") { timestamp ->
                         val status = statuses[timestamp] ?: "pending"
                         val label = when (status) {
@@ -615,8 +615,8 @@ private fun ReportScreen(onBack: () -> Unit) {
                             "cough" -> "Ho"
                             "music" -> "Nhạc"
                             "alarm" -> "Chuông báo thức"
-                            "other" -> "Âm thanh khác"
-                            else -> "Cần phân loại"
+                            "other", "pending" -> "Khác / chưa phân loại"
+                            else -> "Khác / chưa phân loại"
                         }
                         "${timestamp},${dayKeyFormatter.format(Date(timestamp))},${timeFormatter.format(Date(timestamp))},${status},${csvEscape(label)},${csvEscape(customDescriptions[timestamp] ?: "")},${if (fileByTimestamp.containsKey(timestamp)) "Có" else "Không"}\n"
                     }
@@ -728,8 +728,8 @@ private fun ReportScreen(onBack: () -> Unit) {
                                     "cough" -> "Đã xác nhận: Ho"
                                     "music" -> "Đã xác nhận: Nhạc"
                                     "alarm" -> "Đã xác nhận: Chuông báo thức"
-                                    "other" -> "Đã xác nhận: Âm thanh khác"
-                                    else -> "Cần phân loại"
+                                    "other", "pending" -> "Khác / chưa phân loại"
+                                    else -> "Khác / chưa phân loại"
                                 }, style = MaterialTheme.typography.bodySmall)
                                 if (file != null) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -824,12 +824,8 @@ private fun ReportScreen(onBack: () -> Unit) {
                                         Text("Chuông báo thức")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "other", onCheckedChange = { if (it) setStatus(timestamp, "other") else if (status == "other") setStatus(timestamp, "pending") })
-                                        Text("Âm thanh khác")
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "pending", onCheckedChange = { if (it) setStatus(timestamp, "pending") })
-                                        Text("Cần phân loại")
+                                        Checkbox(checked = status == "other" || status == "pending", onCheckedChange = { if (it) setStatus(timestamp, "other") else if (status == "other" || status == "pending") setStatus(timestamp, "pending") })
+                                        Text("Khác / chưa phân loại")
                                     }
                                 }
                                 if (status == "alarm" && file != null) {
@@ -849,18 +845,18 @@ private fun ReportScreen(onBack: () -> Unit) {
                                         modifier = Modifier.fillMaxWidth()
                                     ) { Text("Học mẫu chuông này cho lần sau") }
                                 }
-                                if (status == "pending" || status == "other" || !customDescriptions[timestamp].isNullOrBlank()) {
-                                    OutlinedTextField(
-                                        value = customDescriptions[timestamp] ?: "",
-                                        onValueChange = { value ->
-                                            customDescriptions[timestamp] = value
-                                            prefs.edit().putString("event_custom_$timestamp", value).apply()
-                                        },
-                                        label = { Text("Âm thanh khác (quạt, còi xe, sấm…)") },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true
-                                    )
-                                }
+                                OutlinedTextField(
+                                    value = customDescriptions[timestamp] ?: "",
+                                    onValueChange = { value ->
+                                        customDescriptions[timestamp] = value
+                                        prefs.edit().putString("event_custom_$timestamp", value).apply()
+                                    },
+                                    label = { Text("Ghi chú của bạn (không bắt buộc)") },
+                                    placeholder = { Text("Ví dụ: tiếng chó sủa, tiếng cửa đóng, tiếng quạt…") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 1,
+                                    maxLines = 2
+                                )
                             }
                             if (index < dayTimestamps.lastIndex) androidx.compose.material3.HorizontalDivider()
                         }
@@ -868,7 +864,7 @@ private fun ReportScreen(onBack: () -> Unit) {
                 }
             }
         }
-        Text("AI phân loại theo nhóm thống nhất: Ngáy, Nói mơ (cần người xác nhận), Ho, Nhạc, Chuông báo thức và Âm thanh khác. Nhãn Music/Nhạc luôn thuộc nhóm Nhạc, không gom vào Âm thanh khác. Khi bạn sửa nhãn AI, app lưu phản hồi cùng clip để đánh giá và làm dữ liệu huấn luyện về sau; thao tác này chưa tự huấn luyện lại mô hình YAMNet. Mọi gợi ý AI đều cần bạn xác nhận; phần trăm không phải kết luận chắc chắn.",
+        Text("AI gợi ý các nhóm: Ngáy, Nói mơ (cần người xác nhận), Ho, Nhạc, Chuông báo thức và Khác / chưa phân loại. Bạn có thể ghi chú tự do sau khi nghe lại; nhãn xác nhận và ghi chú được lưu cùng sự kiện để tổng hợp làm dữ liệu đánh giá/huấn luyện về sau. App chưa tự huấn luyện lại YAMNet trên điện thoại. Mọi gợi ý AI đều cần bạn xác nhận; phần trăm không phải kết luận chắc chắn.",
             style = MaterialTheme.typography.bodySmall)
     }
 
