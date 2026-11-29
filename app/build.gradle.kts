@@ -14,8 +14,8 @@ android {
         applicationId = "com.donglq.sleepmonitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.3.0"
+        versionCode = 20
+        versionName = "1.3.1"
     }
 
     signingConfigs {
