@@ -58,9 +58,14 @@ class SleepMonitorService : Service() {
         }
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val startedAt = System.currentTimeMillis()
+        val autoStopAt = if (prefs.getBoolean("stop_after_alarm_enabled", false)) {
+            nextAlarmStopTimestamp(prefs.getString("stop_after_alarm_time", "07:00"), startedAt)
+        } else 0L
         prefs.edit().putBoolean("monitor_running", true)
             .putBoolean("monitor_paused", false)
-            .putLong("monitor_started_at", System.currentTimeMillis()).apply()
+            .putLong("monitor_started_at", startedAt)
+            .putLong("monitor_auto_stop_at", autoStopAt).apply()
         paused = false
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SleepMonitor::Capture").also {
@@ -138,8 +143,13 @@ class SleepMonitorService : Service() {
 
     private fun captureLoop() {
         // Ban ngày không mở microphone; nếu bật trước 21:00 thì chờ đến khung giám sát.
-        while (running && !isInsideSleepWindow(System.currentTimeMillis())) {
+        while (running && !isInsideSleepWindow(System.currentTimeMillis()) && !shouldStopAtAlarm()) {
             try { Thread.sleep(30_000L) } catch (_: InterruptedException) { return }
+        }
+        if (shouldStopAtAlarm()) {
+            stopCapture()
+            stopSelf()
+            return
         }
         if (!running) return
         val sampleRate = 16_000
@@ -183,7 +193,7 @@ class SleepMonitorService : Service() {
         var cooldownUntil = 0L
 
         while (running && !Thread.currentThread().isInterrupted) {
-            if (!isInsideSleepWindow(System.currentTimeMillis())) break
+            if (shouldStopAtAlarm() || !isInsideSleepWindow(System.currentTimeMillis())) break
             val count = try { audio.read(block, 0, block.size, AudioRecord.READ_BLOCKING) } catch (_: Exception) { -1 }
             if (count <= 0) continue
             val chunk = block.copyOf(count)
@@ -225,10 +235,30 @@ class SleepMonitorService : Service() {
         audio.release()
         if (recorder === audio) recorder = null
         eventBuffer?.let { saveWav(it.toByteArray(), eventTimestamp) }
-        if (running && !isInsideSleepWindow(System.currentTimeMillis())) {
+        if (shouldStopAtAlarm() || (running && !isInsideSleepWindow(System.currentTimeMillis()))) {
             stopCapture()
             stopSelf()
         }
+    }
+
+    private fun shouldStopAtAlarm(): Boolean {
+        val target = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("monitor_auto_stop_at", 0L)
+        return target > 0L && System.currentTimeMillis() >= target
+    }
+
+    private fun nextAlarmStopTimestamp(value: String?, now: Long): Long {
+        val match = Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").matchEntire(value ?: "") ?: return 0L
+        val hour = match.groupValues[1].toInt()
+        val minute = match.groupValues[2].toInt()
+        val calendar = java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            set(java.util.Calendar.HOUR_OF_DAY, hour)
+            set(java.util.Calendar.MINUTE, minute)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            if (timeInMillis <= now) add(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        return calendar.timeInMillis
     }
 
     private fun isInsideSleepWindow(timestamp: Long): Boolean {
