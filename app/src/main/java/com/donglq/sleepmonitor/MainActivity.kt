@@ -193,6 +193,8 @@ private fun PlayerMonitorScreen(onReport: () -> Unit) {
     var message by remember { mutableStateOf("Chọn nhạc rồi nhấn Phát. Bạn cũng có thể giám sát mà không cần phát nhạc.") }
     var autoStart by remember { mutableStateOf(prefs.getBoolean("auto_start_after_music_5m", false)) }
     var autoStop by remember { mutableStateOf(prefs.getBoolean("auto_stop_on_report", true)) }
+    var stopAfterAlarm by remember { mutableStateOf(prefs.getBoolean("stop_after_alarm_enabled", false)) }
+    var alarmTime by remember { mutableStateOf(prefs.getString("stop_after_alarm_time", "07:00") ?: "07:00") }
     val playerState = remember { mutableStateOf<MediaPlayer?>(null) }
     val timerState = remember { mutableStateOf<CountDownTimer?>(null) }
 
@@ -347,6 +349,32 @@ private fun PlayerMonitorScreen(onReport: () -> Unit) {
                         prefs.edit().putBoolean("auto_stop_on_report", it).apply()
                     })
                     Text("Tự dừng giám sát khi mở Báo cáo")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = stopAfterAlarm, onCheckedChange = {
+                        stopAfterAlarm = it
+                        prefs.edit().putBoolean("stop_after_alarm_enabled", it).apply()
+                    })
+                    Text("Tự dừng giám sát theo giờ báo thức")
+                }
+                if (stopAfterAlarm) {
+                    OutlinedTextField(
+                        value = alarmTime,
+                        onValueChange = { value ->
+                            if (value.length <= 5 && value.all { it.isDigit() || it == ':' }) {
+                                alarmTime = value
+                                if (Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(value)) {
+                                    prefs.edit().putString("stop_after_alarm_time", value).apply()
+                                }
+                            }
+                        },
+                        label = { Text("Giờ báo thức (HH:mm)") },
+                        placeholder = { Text("07:00") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("App sẽ tự kết thúc giám sát tại giờ này; hãy nhập đúng giờ chuông trên điện thoại.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -519,7 +547,19 @@ private fun ReportScreen(onBack: () -> Unit) {
         }
     }
 
+    fun stopEventPlayback() {
+        try {
+            activePlayer?.let { player ->
+                if (player.isPlaying) player.stop()
+                player.release()
+            }
+        } catch (_: Exception) { }
+        activePlayer = null
+        playingName = null
+    }
+
     fun setStatus(timestamp: Long, status: String) {
+        stopEventPlayback()
         statuses[timestamp] = status
         aiConfirmedStatuses.remove(timestamp)
         val suggested = aiSuggestions[timestamp]?.let { aiSuggestionStatus(it) }
@@ -624,7 +664,7 @@ private fun ReportScreen(onBack: () -> Unit) {
                     exportLauncher.launch("sleep_monitor_statistics.csv")
                 },
                 modifier = Modifier.weight(1f)
-            ) { Text("Xuất Excel/CSV") }
+            ) { Text("Xuất DL", maxLines = 1, softWrap = false) }
             OutlinedButton(
                 onClick = { showDeleteConfirm = true },
                 enabled = allFiles.isNotEmpty(),
@@ -735,23 +775,28 @@ private fun ReportScreen(onBack: () -> Unit) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
-                                                try { activePlayer?.stop(); activePlayer?.release() } catch (_: Exception) { }
-                                                activePlayer = MediaPlayer.create(context, Uri.fromFile(file))
-                                                if (activePlayer != null) {
-                                                    playingName = timestamp
-                                                    activePlayer?.setOnCompletionListener {
-                                                        try { it.release() } catch (_: Exception) { }
-                                                        activePlayer = null
-                                                        playingName = null
+                                                if (playingName == timestamp) {
+                                                    stopEventPlayback()
+                                                } else {
+                                                    stopEventPlayback()
+                                                    activePlayer = MediaPlayer.create(context, Uri.fromFile(file))
+                                                    if (activePlayer != null) {
+                                                        playingName = timestamp
+                                                        activePlayer?.setOnCompletionListener {
+                                                            try { it.release() } catch (_: Exception) { }
+                                                            activePlayer = null
+                                                            playingName = null
+                                                        }
+                                                        activePlayer?.start()
                                                     }
-                                                    activePlayer?.start()
                                                 }
                                             },
                                             modifier = Modifier.weight(1f)
-                                        ) { Text(if (playingName == timestamp) "Đang phát" else "Nghe lại") }
+                                        ) { Text(if (playingName == timestamp) "Dừng" else "Nghe lại", maxLines = 1, softWrap = false) }
                                         OutlinedButton(
                                             enabled = aiRunning == null && !isAiConfirmed,
                                             onClick = {
+                                                stopEventPlayback()
                                                 if (suggestedStatus != null) {
                                                     statuses[timestamp] = suggestedStatus
                                                     aiConfirmedStatuses[timestamp] = suggestedStatus
@@ -804,27 +849,27 @@ private fun ReportScreen(onBack: () -> Unit) {
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "snore", onCheckedChange = { if (it) setStatus(timestamp, "snore") else if (status == "snore") setStatus(timestamp, "pending") })
+                                        Checkbox(checked = status == "snore", onCheckedChange = { if (it) { stopEventPlayback(); setStatus(timestamp, "snore") } else if (status == "snore") setStatus(timestamp, "pending") })
                                         Text("Ngáy")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "talking", onCheckedChange = { if (it) setStatus(timestamp, "talking") else if (status == "talking") setStatus(timestamp, "pending") })
+                                        Checkbox(checked = status == "talking", onCheckedChange = { if (it) { stopEventPlayback(); setStatus(timestamp, "talking") } else if (status == "talking") setStatus(timestamp, "pending") })
                                         Text("Nói mơ")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "cough", onCheckedChange = { if (it) setStatus(timestamp, "cough") else if (status == "cough") setStatus(timestamp, "pending") })
+                                        Checkbox(checked = status == "cough", onCheckedChange = { if (it) { stopEventPlayback(); setStatus(timestamp, "cough") } else if (status == "cough") setStatus(timestamp, "pending") })
                                         Text("Ho")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "music", onCheckedChange = { if (it) setStatus(timestamp, "music") else if (status == "music") setStatus(timestamp, "pending") })
+                                        Checkbox(checked = status == "music", onCheckedChange = { if (it) { stopEventPlayback(); setStatus(timestamp, "music") } else if (status == "music") setStatus(timestamp, "pending") })
                                         Text("Nhạc")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "alarm", onCheckedChange = { if (it) setStatus(timestamp, "alarm") else if (status == "alarm") setStatus(timestamp, "pending") })
+                                        Checkbox(checked = status == "alarm", onCheckedChange = { if (it) { stopEventPlayback(); setStatus(timestamp, "alarm") } else if (status == "alarm") setStatus(timestamp, "pending") })
                                         Text("Chuông báo thức")
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = status == "other" || status == "pending", onCheckedChange = { if (it) setStatus(timestamp, "other") else if (status == "other" || status == "pending") setStatus(timestamp, "pending") })
+                                        Checkbox(checked = status == "other" || status == "pending", onCheckedChange = { if (it) { stopEventPlayback(); setStatus(timestamp, "other") } else if (status == "other" || status == "pending") setStatus(timestamp, "pending") })
                                         Text("Khác / chưa phân loại")
                                     }
                                 }
